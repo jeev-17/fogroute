@@ -1,0 +1,268 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  FogRoute - Weather-Aware Highway Logistics & Dispatch Intelligence Platform.
+  Deploys DynamoDB tables, encrypted private S3 forecast bucket, API Gateway HTTP API,
+  Python Lambda functions, and optional EventBridge scheduled ingestion.
+
+Parameters:
+  EnvironmentName:
+    Type: String
+    Default: dev
+    AllowedValues: [dev, prod]
+  AllowedCorsOrigin:
+    Type: String
+    Default: http://localhost:3000
+    Description: Allowed origin for AWS Amplify frontend URL or localhost
+  DataMode:
+    Type: String
+    Default: aws
+    AllowedValues: [aws, simulated]
+  EnableOpenMeteo:
+    Type: String
+    Default: 'false'
+    AllowedValues: ['true', 'false']
+  ScheduleState:
+    Type: String
+    Default: DISABLED
+    AllowedValues: [ENABLED, DISABLED]
+    Description: Enable EventBridge hourly forecast ingestion rule when ready
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Timeout: 30
+    MemorySize: 256
+    Tracing: Active
+    Environment:
+      Variables:
+        FOGROUTE_DATA_MODE: !Ref DataMode
+        FOGROUTE_CORRIDOR_ID: NH19-DEL-KNP
+        FOGROUTE_ENABLE_OPEN_METEO: !Ref EnableOpenMeteo
+        FOGROUTE_ALLOWED_ORIGINS: !Ref AllowedCorsOrigin
+        FOGROUTE_S3_BUCKET: !Ref ForecastDataBucket
+        FOGROUTE_DDB_SEGMENTS_TABLE: !Ref HighwaySegmentsTable
+        FOGROUTE_DDB_FORECASTS_TABLE: !Ref ForecastSnapshotsTable
+        FOGROUTE_DDB_TRIPS_TABLE: !Ref TripsTable
+        FOGROUTE_DDB_ASSESSMENTS_TABLE: !Ref RiskAssessmentsTable
+        FOGROUTE_DDB_DECISIONS_TABLE: !Ref DispatchDecisionsTable
+
+Resources:
+  # ---------------------------------------------------------------------------
+  # Amazon S3: Encrypted, Private Forecast & Trip-Analysis Archive Bucket
+  # ---------------------------------------------------------------------------
+  ForecastDataBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub fogroute-forecasts-${AWS::AccountId}-${AWS::Region}-${EnvironmentName}
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireOldForecastSnapshots
+            Status: Enabled
+            ExpirationInDays: 90
+
+  # ---------------------------------------------------------------------------
+  # Amazon DynamoDB Tables (On-Demand / Free-Tier Friendly)
+  # ---------------------------------------------------------------------------
+  HighwaySegmentsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub FogRoute-HighwaySegments-${EnvironmentName}
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: corridor_id
+          AttributeType: S
+        - AttributeName: segment_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: corridor_id
+          KeyType: HASH
+        - AttributeName: segment_id
+          KeyType: RANGE
+
+  ForecastSnapshotsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub FogRoute-ForecastSnapshots-${EnvironmentName}
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: segment_id
+          AttributeType: S
+        - AttributeName: forecast_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: segment_id
+          KeyType: HASH
+        - AttributeName: forecast_id
+          KeyType: RANGE
+
+  TripsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub FogRoute-Trips-${EnvironmentName}
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: corridor_id
+          AttributeType: S
+        - AttributeName: trip_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: corridor_id
+          KeyType: HASH
+        - AttributeName: trip_id
+          KeyType: RANGE
+
+  RiskAssessmentsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub FogRoute-RiskAssessments-${EnvironmentName}
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: trip_id
+          AttributeType: S
+        - AttributeName: assessed_at
+          AttributeType: S
+      KeySchema:
+        - AttributeName: trip_id
+          KeyType: HASH
+        - AttributeName: assessed_at
+          KeyType: RANGE
+
+  DispatchDecisionsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub FogRoute-DispatchDecisions-${EnvironmentName}
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: trip_id
+          AttributeType: S
+        - AttributeName: decision_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: trip_id
+          KeyType: HASH
+        - AttributeName: decision_id
+          KeyType: RANGE
+
+  # ---------------------------------------------------------------------------
+  # Amazon API Gateway HTTP API (Throttled & CORS-Restricted)
+  # ---------------------------------------------------------------------------
+  FogRouteHttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      StageName: !Ref EnvironmentName
+      CorsConfiguration:
+        AllowOrigins:
+          - !Ref AllowedCorsOrigin
+        AllowMethods:
+          - GET
+          - POST
+          - PUT
+          - OPTIONS
+        AllowHeaders:
+          - Content-Type
+          - Authorization
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 50
+        ThrottlingRateLimit: 25
+
+  # ---------------------------------------------------------------------------
+  # AWS Lambda Functions with Least-Privilege IAM Policies
+  # ---------------------------------------------------------------------------
+  ApiHandlerFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fogroute-api-handler-${EnvironmentName}
+      CodeUri: ../backend/
+      Handler: app.handlers.api_lambda.handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref HighwaySegmentsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref ForecastSnapshotsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref TripsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref RiskAssessmentsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref DispatchDecisionsTable
+        - S3ReadPolicy:
+            BucketName: !Ref ForecastDataBucket
+        - S3WritePolicy:
+            BucketName: !Ref ForecastDataBucket
+      Events:
+        ApiProxyRoot:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref FogRouteHttpApi
+            Path: /
+            Method: ANY
+        ApiProxyWildcard:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref FogRouteHttpApi
+            Path: /{proxy+}
+            Method: ANY
+
+  ForecastIngestionFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fogroute-forecast-ingest-${EnvironmentName}
+      CodeUri: ../backend/
+      Handler: app.handlers.ingest_lambda.handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref HighwaySegmentsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref ForecastSnapshotsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref TripsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref RiskAssessmentsTable
+        - S3WritePolicy:
+            BucketName: !Ref ForecastDataBucket
+      Events:
+        HourlyForecastSchedule:
+          Type: ScheduleV2
+          Properties:
+            ScheduleExpression: rate(1 hour)
+            State: !Ref ScheduleState
+            Description: Periodic FogRoute forecast ingestion and risk recalculation
+
+  RiskRecalculationFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fogroute-risk-recalc-${EnvironmentName}
+      CodeUri: ../backend/
+      Handler: app.handlers.risk_lambda.handler
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref HighwaySegmentsTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref ForecastSnapshotsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref TripsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref RiskAssessmentsTable
+        - S3WritePolicy:
+            BucketName: !Ref ForecastDataBucket
+
+Outputs:
+  ApiEndpointUrl:
+    Description: API Gateway HTTP API endpoint URL (set as NEXT_PUBLIC_API_URL in Amplify)
+    Value: !Sub https://${FogRouteHttpApi}.execute-api.${AWS::Region}.amazonaws.com/${EnvironmentName}
+  ForecastBucketName:
+    Description: Private S3 bucket storing forecast snapshots and trip analysis archives
+    Value: !Ref ForecastDataBucket
+  TripsTableName:
+    Description: DynamoDB table storing corridor truck journeys
+    Value: !Ref TripsTable

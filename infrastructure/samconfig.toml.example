@@ -1,0 +1,10 @@
+version = 0.1
+
+[default.deploy.parameters]
+stack_name = "fogroute-dev"
+resolve_s3 = true
+s3_prefix = "fogroute-dev"
+region = "ap-south-1"
+capabilities = "CAPABILITY_IAM"
+parameter_overrides = "EnvironmentName=dev AllowedCorsOrigin=http://localhost:3000 DataMode=aws EnableOpenMeteo=false ScheduleState=DISABLED"
+confirm_changeset = true
