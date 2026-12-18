@@ -20,6 +20,13 @@ def handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]:
 
     method = http_meta.get("method") or event.get("httpMethod", "GET")
     raw_path = event.get("rawPath") or event.get("path", "/")
+    stage = request_ctx.get("stage")
+    if stage and stage != "$default":
+        stage_prefix = f"/{stage}"
+        if raw_path == stage_prefix:
+            raw_path = "/"
+        elif raw_path.startswith(f"{stage_prefix}/"):
+            raw_path = raw_path[len(stage_prefix):]
     raw_query = event.get("rawQueryString") or ""
     if not raw_query and event.get("queryStringParameters"):
         from urllib.parse import urlencode

@@ -139,3 +139,14 @@ def test_aws_api_lambda_handler_processes_http_api_v2_event() -> None:
     resp = api_lambda_handler(event, None)
     assert resp["statusCode"] == 200
     assert "fogroute-api" in resp["body"]
+
+    staged_event = {
+        "version": "2.0",
+        "rawPath": "/dev/health",
+        "rawQueryString": "",
+        "headers": {"accept": "application/json"},
+        "requestContext": {"stage": "dev", "http": {"method": "GET"}},
+    }
+    staged_resp = api_lambda_handler(staged_event, None)
+    assert staged_resp["statusCode"] == 200
+    assert "fogroute-api" in staged_resp["body"]
