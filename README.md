@@ -185,3 +185,4 @@ See `.env.example` for all options:
 ## License
 
 MIT License — see [LICENSE](LICENSE).
+FogRoute deployment configuration updated.
