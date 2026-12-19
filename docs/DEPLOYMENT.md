@@ -38,6 +38,12 @@ Suggested `sam deploy --guided` answers:
 - **Confirm changes before deploy:** `Y`
 - **Allow SAM CLI IAM role creation:** `Y`
 
+> **Re-deploying later?** `sam deploy` may reuse stale answers saved in `samconfig.toml` (for example `AllowedCorsOrigin=http://localhost:3000`) and silently undo your CORS setting. Pass the parameters explicitly:
+> ```powershell
+> sam deploy --stack-name fogroute-dev --region ap-south-1 --capabilities CAPABILITY_IAM --parameter-overrides EnvironmentName=dev AllowedCorsOrigin=https://<your-amplify-domain> DataMode=aws EnableOpenMeteo=false ScheduleState=DISABLED
+> ```
+> Read the change set before confirming: only **Modify** on the Lambda functions is expected. Stop if it shows **Remove** or **Replace** on a DynamoDB table or the S3 bucket.
+
 ### Expected Outputs
 
 After deployment succeeds, CloudFormation prints:
@@ -62,20 +68,32 @@ Calling `GET /api/overview` once automatically seeds the NH19 corridor hubs, seg
 
 1. Push your FogRoute repository to a public (or connected) GitHub repository.
 2. Open the **AWS Amplify Console** -> **Create new app** -> **Host web app** -> **GitHub**.
-3. Select your repository and branch (`main`), and set the **App root directory** to `frontend`.
-4. Amplify auto-detects Next.js. Verify the build settings (`frontend` app):
-   - Build command: `npm ci && npm run build`
-   - Output directory: `.next`
-5. Add **Environment Variables** in Amplify Console before deploying:
-   - `NEXT_PUBLIC_API_URL` = your `ApiEndpointUrl` from Step 1 (no trailing slash)
-   - `NEXT_PUBLIC_APP_ENV` = `aws`
+3. Select your repository and branch (`main`).
+4. Set the build settings exactly as follows (these are the settings verified to work for this repository):
+
+   | Setting | Value |
+   |---|---|
+   | **Root directory** | *(leave empty)* |
+   | **Install command** | `npm --prefix frontend install` |
+   | **Build command** | `npm --prefix frontend run build` |
+   | **Output directory** | `frontend/out` |
+
+   Why these values:
+   - **Root directory is empty.** Setting it to `frontend` made the Amplify Gen 3 build runner fail within one second with `failed to spawn command ... No such file or directory` and no build log. The `--prefix frontend` commands point at the folder instead.
+   - **Output directory is `frontend/out`.** `frontend/next.config.ts` sets `output: "export"`, so `npm run build` produces a plain static website in `frontend/out`. The old value `frontend/.next` is Next.js's internal build folder, not a website, and the site shows `Not Found`.
+   - Type these values by hand. A stray leading space pasted into a command field makes the runner look for a program with a space in its name.
+5. Add an **Environment variable** in Amplify Console **before** deploying:
+   - `NEXT_PUBLIC_API_URL` = the real `ApiEndpointUrl` from Step 1, for example `https://abc123xyz.execute-api.ap-south-1.amazonaws.com/dev` (no trailing slash, include the stage name such as `/dev`)
+   - Optional: `NEXT_PUBLIC_APP_ENV` = `aws` (informational; the app does not read it)
+
+   Do not paste placeholder text as the value. The URL is baked into the site at build time, so **changing it requires a new deployment**.
 6. Click **Save and deploy**.
 
 ---
 
 ## Step 3: Lock Down CORS to Your Amplify URL
 
-Once Amplify assigns your live URL (e.g. `https://main.d123456789.amplifyapp.com`), redeploy SAM with `AllowedCorsOrigin` set to that exact Amplify URL:
+Once Amplify assigns your live URL (for example `https://fogroute.amplify.app`), update `AllowedCorsOrigin` to that exact origin. The API allows **one** origin only, so the preview and production domains cannot both work at the same time. You can do this from the **CloudFormation console** (stack -> **Update** -> **Use existing template** -> change the parameter), or redeploy SAM:
 
 ```powershell
 sam deploy --parameter-overrides EnvironmentName=dev AllowedCorsOrigin=https://main.d123456789.amplifyapp.com DataMode=aws EnableOpenMeteo=false ScheduleState=DISABLED
@@ -85,6 +103,12 @@ sam deploy --parameter-overrides EnvironmentName=dev AllowedCorsOrigin=https://m
 
 ## Troubleshooting
 
+- **Amplify build fails after 1 second with `Failed to spawn process: No such file or directory` and empty logs:** Clear the Amplify **Root directory** field and use the `--prefix frontend` commands from Step 2. Also check for a stray space at the start of a command field.
+- **Amplify build succeeds but the site shows `Not Found`:** The output directory must be `frontend/out`, not `frontend/.next`, and `frontend/next.config.ts` must contain `output: "export"`.
+- **Site loads but shows `Request failed (404)` on every page:** `NEXT_PUBLIC_API_URL` holds a wrong or placeholder value. Set it to the real `ApiEndpointUrl` (with the stage, no trailing slash) and **redeploy**.
+- **Site shows `Cannot reach FogRoute backend` and the browser console says `blocked by CORS policy`:** The API is not sending `Access-Control-Allow-Origin` for your site's origin. Check that `AllowedCorsOrigin` in CloudFormation exactly equals the address in the browser bar (`https://...`, no trailing slash, no `www`), and check **API Gateway -> your API -> CORS** shows the same value. Opening an API URL directly in a tab always works because it is not subject to CORS.
+- **Red `STALE FORECAST WARNING` banner:** This is the designed freshness guardrail. Forecast data older than 180 minutes suspends confident dispatch clearance. Pick a scenario in the dropdown (top right) to load a fresh snapshot. Scenario D deliberately demonstrates the stale state.
+- **Dashboard counts are higher than the 20 trips (for example 60 assessments):** Older backend versions kept every recalculation's assessments in DynamoDB. Deploy the current backend (the API reader now keeps only the latest assessment per trip). To clear old rows, empty the `RiskAssessments` table in the DynamoDB console and pick a scenario once.
 - **CORS error in browser:** Ensure `AllowedCorsOrigin` in `infrastructure/template.yaml` matches the exact Amplify origin (including `https://`, without trailing `/`).
 - **500 Internal Server Error on first API call:** Check CloudWatch Logs for `fogroute-api-handler-dev` to confirm IAM policies and `FOGROUTE_DDB_*` table names match.
 - **Map tiles fail to load:** Ensure corporate firewall/VPN is not blocking `tile.openstreetmap.org`.

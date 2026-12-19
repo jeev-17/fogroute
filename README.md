@@ -8,6 +8,18 @@ FogRoute is a **fog-aware highway logistics and dispatch intelligence platform**
 
 ---
 
+## Live Demo
+
+**https://fogroute.amplify.app**
+
+Hosted on AWS Amplify Hosting, backed by an API Gateway + Lambda + DynamoDB + S3 stack in `ap-south-1` (Mumbai).
+
+**First thing to try:** open the scenario dropdown (top right) and pick **Scenario B: Severe NH19 Winter Fog**. This reloads the demo forecasts and all 20 trips relative to the current time and recalculates every risk score.
+
+> **If you see a red "STALE FORECAST WARNING":** that is FogRoute's safety guardrail working as designed. Forecast data older than 180 minutes suspends confident dispatch clearance and requires manual safety review. Selecting a scenario loads a fresh snapshot and clears it. (Scenario D deliberately demonstrates this stale-data behavior.)
+
+---
+
 ## Core Features
 
 1. **Dispatcher Command Overview (`/`)** — Real-time corridor KPIs, risk distribution chart, priority fog alerts, weather freshness strip, and recent dispatch decisions.
@@ -40,6 +52,26 @@ flowchart LR
 ```
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for detailed module responsibilities.
+
+### How each AWS service is used
+
+| Service | Role in FogRoute |
+|---|---|
+| **AWS Amplify Hosting** | Serves the Next.js dispatcher dashboard as a static site |
+| **Amazon API Gateway (HTTP API)** | Public HTTPS entry point with throttling and a CORS allow-list |
+| **AWS Lambda** | Runs the FastAPI risk, recommendation and decision logic (API handler, forecast ingestion, risk recalculation) |
+| **Amazon DynamoDB** | Five tables: segments, forecast snapshots, trips, risk assessments, dispatch decisions (conditional writes for optimistic locking) |
+| **Amazon S3** | Private, encrypted archive of forecast snapshots |
+| **Amazon EventBridge** | Optional hourly forecast ingestion schedule (disabled by default) |
+
+---
+
+## Real vs. Simulated
+
+- Trips, segments and the default forecasts are **simulated demo data**, clearly labeled in the UI (`SIMULATED DATA` badge).
+- The risk engine, recommendations, delay calculator, decision workflow and audit log are **real, deterministic logic** with unit tests.
+- Real forecasts can be loaded through the validated JSON import (IMD-compatible format) or the optional Open-Meteo adapter.
+- Alternative routes are never marked safe without verified geometry, travel time and a fresh clear forecast.
 
 ---
 
@@ -147,6 +179,7 @@ python -m pytest -v
 ### Frontend Verification
 ```powershell
 cd frontend
+npm test
 npm run typecheck
 npm run build
 ```
@@ -185,4 +218,3 @@ See `.env.example` for all options:
 ## License
 
 MIT License — see [LICENSE](LICENSE).
-FogRoute deployment configuration updated.
