@@ -150,3 +150,26 @@ def test_aws_api_lambda_handler_processes_http_api_v2_event() -> None:
     staged_resp = api_lambda_handler(staged_event, None)
     assert staged_resp["statusCode"] == 200
     assert "fogroute-api" in staged_resp["body"]
+
+
+def test_aws_store_keeps_only_latest_assessment_per_trip() -> None:
+    """Repeated recalculations must not inflate counts (one assessment per trip)."""
+    from app.storage.aws_store import latest_assessment_per_trip
+    from app.data.sample_corridor import build_sample_trips, get_highway_segments
+    from app.engine.risk_engine import FogRiskEngine
+    from app.weather.simulated import SimulatedDemoWeatherAdapter
+    from app.config import RiskThresholds
+
+    now = datetime.now(IST)
+    segments = get_highway_segments()
+    forecasts = SimulatedDemoWeatherAdapter(scenario_id="SCENARIO_B_SEVERE_FOG").fetch_forecasts(segments, now=now)
+    trips = build_sample_trips(now=now)
+    engine = FogRiskEngine(thresholds=RiskThresholds())
+
+    old = [engine.assess_trip(trip=t, segments=segments, forecasts=forecasts, now=now) for t in trips]
+    new = [engine.assess_trip(trip=t, segments=segments, forecasts=forecasts, now=now + timedelta(minutes=5)) for t in trips]
+
+    result = latest_assessment_per_trip(old + new + old)
+
+    assert len(result) == len(trips)
+    assert {a.assessment_id for a in result} == {a.assessment_id for a in new}
