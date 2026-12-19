@@ -209,10 +209,10 @@ See `.env.example` for all options:
 
 ## Screenshots
 
-- *Overview Dashboard* — KPIs, risk distribution chart, priority alerts (`/`).
-- *Live NH19 Corridor Map* — Segment-level fog severity & route highlighting (`/map`).
-- *Trip Inspector & Decision Workflow* — 4-factor risk breakdown, delay impact, and decision form.
-
+![Overview](docs/screenshots/overview.png)
+![Live Corridor Map](docs/screenshots/map.png)
+![Dispatch Actions](docs/screenshots/dispatch.png)
+![Trip Management](docs/screenshots/trips.png)
 ---
 
 ## License
