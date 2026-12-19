@@ -47,6 +47,16 @@ def _from_ddb(value: Any) -> Any:
     return value
 
 
+def latest_assessment_per_trip(assessments: list[RiskAssessment]) -> list[RiskAssessment]:
+    """Return one assessment per trip: the one with the latest assessed_at."""
+    latest: dict[str, RiskAssessment] = {}
+    for asm in assessments:
+        current = latest.get(asm.trip_id)
+        if current is None or asm.assessed_at >= current.assessed_at:
+            latest[asm.trip_id] = asm
+    return list(latest.values())
+
+
 class AwsDynamoS3Store(FogRouteStore):
     """Production AWS store backed by DynamoDB tables and an S3 bucket."""
 
@@ -180,8 +190,17 @@ class AwsDynamoS3Store(FogRouteStore):
             raise
 
     def get_assessments(self) -> list[RiskAssessment]:
+        # Scan every page (a single scan call returns at most 1 MB).
+        items: list[dict] = []
         resp = self.assessments_table.scan()
-        return [RiskAssessment.model_validate(_from_ddb(item)) for item in resp.get("Items", [])]
+        items.extend(resp.get("Items", []))
+        while resp.get("LastEvaluatedKey"):
+            resp = self.assessments_table.scan(ExclusiveStartKey=resp["LastEvaluatedKey"])
+            items.extend(resp.get("Items", []))
+        assessments = [RiskAssessment.model_validate(_from_ddb(item)) for item in items]
+        # Every recalculation adds new rows (random assessment_id), so keep
+        # only the most recent assessment per trip, matching the local store.
+        return latest_assessment_per_trip(assessments)
 
     def save_assessments(self, assessments: list[RiskAssessment]) -> None:
         with self.assessments_table.batch_writer() as batch:
